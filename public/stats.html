@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <title>Shorty • Link Stats</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="/styles.css" />
+</head>
+
+<body>
+    <div class="app-shell">
+        <header class="app-header">
+            <h1>Shorty • Link Stats</h1>
+            <nav>
+                <a href="/">Dashboard</a>
+                <a href="/healthz" target="_blank" rel="noreferrer">Health</a>
+            </nav>
+        </header>
+
+        <main class="app-main">
+            <section class="card" id="stats-card">
+                <div class="card-header">
+                    <h2 id="stats-title">Loading…</h2>
+                    <span class="badge" id="stats-code-badge"></span>
+                </div>
+
+                <div id="stats-body">
+                    <div class="skeleton-row"></div>
+                </div>
+            </section>
+        </main>
+
+        <footer class="app-footer">
+            Shorty &middot; Stats &middot; <span id="stats-footer">Loading…</span>
+        </footer>
+    </div>
+
+    <script>
+        const statsBody = document.getElementById("stats-body");
+        const statsTitle = document.getElementById("stats-title");
+        const statsCodeBadge = document.getElementById("stats-code-badge");
+        const statsFooter = document.getElementById("stats-footer");
+
+        function getCodeFromPath() {
+            const parts = window.location.pathname.split("/");
+            return parts[parts.length - 1] || parts[parts.length - 2];
+        }
+
+        async function loadStats() {
+            const code = getCodeFromPath();
+            statsFooter.textContent = "Loading…";
+
+            if (!code) {
+                statsTitle.textContent = "Invalid code";
+                statsBody.innerHTML = "<p class='table-empty'>No code provided in URL.</p>";
+                statsFooter.textContent = "Error";
+                return;
+            }
+
+            statsCodeBadge.textContent = code;
+
+            try {
+                const res = await fetch(`/api/links/${encodeURIComponent(code)}`);
+                const data = await res.json();
+
+                if (!res.ok || !data.ok) {
+                    statsTitle.textContent = "Not found";
+                    statsBody.innerHTML = `
+            <p class="table-empty">
+              ${data.message || "This short code does not exist."}
+            </p>
+            <p class="help-text">
+              It may have been deleted. Go back to the <a href="/">dashboard</a>.
+            </p>
+          `;
+                    statsFooter.textContent = "Not found";
+                    return;
+                }
+
+                const link = data.link;
+
+                statsTitle.textContent = `Stats for /${link.code}`;
+                statsBody.innerHTML = `
+          <div class="form-field">
+            <label>Short URL</label>
+            <div>
+              <a href="${link.shortUrl}" target="_blank" rel="noreferrer">${link.shortUrl}</a>
+              <button class="btn btn-secondary btn-icon" id="copy-btn">Copy</button>
+            </div>
+          </div>
+
+          <div class="form-field" style="margin-top:0.75rem;">
+            <label>Target URL</label>
+            <div class="truncate" title="${link.target_url}">
+              <a href="${link.target_url}" target="_blank" rel="noreferrer">${link.target_url}</a>
+            </div>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stats-tile">
+              <div class="stats-label">Total clicks</div>
+              <div class="stats-value">${link.total_clicks}</div>
+            </div>
+            <div class="stats-tile">
+              <div class="stats-label">Last clicked</div>
+              <div class="stats-value">
+                ${link.last_clicked_at ? new Date(link.last_clicked_at).toLocaleString() : "Never"}
+              </div>
+            </div>
+            <div class="stats-tile">
+              <div class="stats-label">Created at</div>
+              <div class="stats-value">
+                ${new Date(link.createdAt || link.created_at).toLocaleString()}
+              </div>
+            </div>
+            <div class="stats-tile">
+              <div class="stats-label">Updated at</div>
+              <div class="stats-value">
+                ${new Date(link.updatedAt || link.updated_at).toLocaleString()}
+              </div>
+            </div>
+          </div>
+
+          <div style="margin-top:0.75rem;">
+            <a class="btn btn-secondary btn-icon" href="/">← Back to dashboard</a>
+          </div>
+        `;
+
+                document.getElementById("copy-btn").addEventListener("click", async () => {
+                    try {
+                        await navigator.clipboard.writeText(link.shortUrl);
+                        statsFooter.textContent = "Copied to clipboard";
+                    } catch (err) {
+                        console.error(err);
+                        statsFooter.textContent = "Copy failed";
+                    }
+                });
+
+                statsFooter.textContent = "Loaded";
+            } catch (err) {
+                console.error(err);
+                statsTitle.textContent = "Error";
+                statsBody.innerHTML = `
+          <p class="table-empty">Something went wrong while loading stats.</p>
+          <p class="help-text"><a href="/">Return to dashboard</a></p>
+        `;
+                statsFooter.textContent = "Error";
+            }
+        }
+
+        loadStats();
+    </script>
+</body>
+
+</html>

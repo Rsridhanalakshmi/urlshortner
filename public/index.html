@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <title>Shorty • Dashboard</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="/styles.css" />
+</head>
+
+<body>
+    <div class="app-shell">
+        <header class="app-header">
+            <h1>Shorty • URL Shortener</h1>
+            <nav>
+                <a href="/" class="active">Dashboard</a>
+                <a href="/healthz" target="_blank" rel="noreferrer">Health</a>
+            </nav>
+        </header>
+
+        <main class="app-main">
+            <!-- Create link card -->
+            <section class="card">
+                <div class="card-header">
+                    <h2>Create short link</h2>
+                    <span class="badge">Codes: [A–Z, a–z, 0–9], 6–8 chars</span>
+                </div>
+
+                <form id="create-form">
+                    <div class="form-grid">
+                        <div class="form-field">
+                            <label for="url">Long URL</label>
+                            <input id="url" name="url" type="url" placeholder="https://example.com/docs" required />
+                            <div class="help-text">Must start with http:// or https://</div>
+                        </div>
+
+                        <div class="form-field">
+                            <label for="code">Custom code (optional)</label>
+                            <input id="code" name="code" type="text" placeholder="docs123" maxlength="8" />
+                            <div class="help-text">If empty, we'll generate one.</div>
+                        </div>
+
+                        <div class="form-field">
+                            <label>&nbsp;</label>
+                            <button class="btn btn-primary" id="create-btn" type="submit">
+                                Create
+                            </button>
+                        </div>
+                    </div>
+                </form>
+
+                <div id="create-message"></div>
+            </section>
+
+            <!-- Links table card -->
+            <section class="card">
+                <div class="card-header">
+                    <h2>Your links</h2>
+                </div>
+
+                <div class="table-wrapper">
+                    <div class="table-toolbar">
+                        <input id="search-input" type="search" placeholder="Search by code or URL" />
+                        <span class="help-text" id="links-summary"></span>
+                    </div>
+
+                    <table>
+                        <thead>
+                            <tr>
+                                <th data-sort="code">Short code ⬍</th>
+                                <th>Short URL</th>
+                                <th>Target URL</th>
+                                <th data-sort="clicks">Total clicks ⬍</th>
+                                <th data-sort="last">Last clicked</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="links-tbody">
+                            <!-- Filled by JS -->
+                        </tbody>
+                    </table>
+                </div>
+
+                <div id="table-empty" class="table-empty" style="display:none;">
+                    No links yet. Create your first short link above!
+                </div>
+            </section>
+        </main>
+
+        <footer class="app-footer">
+            Shorty &middot; Minimal URL shortener &middot; <span id="footer-status">Idle</span>
+        </footer>
+    </div>
+
+    <script>
+        const API_BASE = "/api/links";
+
+        const form = document.getElementById("create-form");
+        const createBtn = document.getElementById("create-btn");
+        const urlInput = document.getElementById("url");
+        const codeInput = document.getElementById("code");
+        const createMessage = document.getElementById("create-message");
+        const tbody = document.getElementById("links-tbody");
+        const tableEmpty = document.getElementById("table-empty");
+        const searchInput = document.getElementById("search-input");
+        const footerStatus = document.getElementById("footer-status");
+        const linksSummary = document.getElementById("links-summary");
+
+        let linksCache = [];
+        let currentSort = { field: "created", direction: "desc" };
+        let isLoading = false;
+        let searchTimeout = null;
+
+        function setFooter(text) {
+            footerStatus.textContent = text;
+        }
+
+        function showCreateAlert(type, message) {
+            createMessage.innerHTML = "";
+            if (!message) return;
+            const div = document.createElement("div");
+            div.className = "alert " + (type === "error" ? "alert-error" : "alert-success");
+            div.textContent = message;
+            createMessage.appendChild(div);
+        }
+
+        function validateFormInputs() {
+            const url = urlInput.value.trim();
+            const code = codeInput.value.trim();
+
+            if (!url) {
+                showCreateAlert("error", "Please provide a URL.");
+                return false;
+            }
+            if (!/^https?:\/\//i.test(url)) {
+                showCreateAlert("error", "URL must start with http:// or https://");
+                return false;
+            }
+
+            if (code && !/^[A-Za-z0-9]{6,8}$/.test(code)) {
+                showCreateAlert("error", "Custom code must be 6–8 alphanumeric characters.");
+                return false;
+            }
+
+            return true;
+        }
+
+        async function fetchLinks(query) {
+            try {
+                isLoading = true;
+                setFooter("Loading links...");
+                tbody.innerHTML = `
+          <tr>
+            <td colspan="6">
+              <div class="skeleton-row"></div>
+            </td>
+          </tr>
+        `;
+
+                const url = query ? `${API_BASE}?q=${encodeURIComponent(query)}` : API_BASE;
+                const res = await fetch(url);
+                const data = await res.json();
+
+                if (!data.ok) {
+                    throw new Error(data.message || "Failed to load links.");
+                }
+
+                linksCache = data.links || [];
+                linksSummary.textContent = `${linksCache.length} link${linksCache.length === 1 ? "" : "s"}`;
+                renderTable();
+                setFooter("Loaded");
+            } catch (err) {
+                console.error(err);
+                tbody.innerHTML = "";
+                tableEmpty.style.display = "block";
+                tableEmpty.textContent = "Error loading links. Please try again.";
+                linksSummary.textContent = "";
+                setFooter("Error loading links");
+            } finally {
+                isLoading = false;
+            }
+        }
+
+        function renderTable() {
+            tbody.innerHTML = "";
+            if (!linksCache.length) {
+                tableEmpty.style.display = "block";
+                return;
+            } else {
+                tableEmpty.style.display = "none";
+            }
+
+            const sorted = [...linksCache].sort((a, b) => {
+                const dir = currentSort.direction === "asc" ? 1 : -1;
+                if (currentSort.field === "code") {
+                    return a.code.localeCompare(b.code) * dir;
+                }
+                if (currentSort.field === "clicks") {
+                    return (a.total_clicks - b.total_clicks) * dir;
+                }
+                if (currentSort.field === "last") {
+                    const da = a.last_clicked_at ? new Date(a.last_clicked_at).getTime() : 0;
+                    const db = b.last_clicked_at ? new Date(b.last_clicked_at).getTime() : 0;
+                    return (da - db) * dir;
+                }
+                return 0;
+            });
+
+            for (const link of sorted) {
+                const tr = document.createElement("tr");
+
+                const lastClickedText = link.last_clicked_at
+                    ? new Date(link.last_clicked_at).toLocaleString()
+                    : "Never";
+
+                tr.innerHTML = `
+          <td>
+            <a href="/code/${link.code}">${link.code}</a>
+          </td>
+          <td class="truncate">
+            <a href="${link.shortUrl}" target="_blank" rel="noreferrer">${link.shortUrl}</a>
+          </td>
+          <td class="truncate" title="${link.target_url}">
+            ${link.target_url}
+          </td>
+          <td>${link.total_clicks}</td>
+          <td>${lastClickedText}</td>
+          <td>
+            <button class="btn btn-secondary btn-icon" data-action="copy" data-code="${link.code}">Copy</button>
+            <button class="btn btn-danger btn-icon" data-action="delete" data-code="${link.code}">Delete</button>
+          </td>
+        `;
+
+                tbody.appendChild(tr);
+            }
+        }
+
+        async function handleCreate(e) {
+            e.preventDefault();
+            if (!validateFormInputs()) return;
+
+            const payload = {
+                url: urlInput.value.trim(),
+                code: codeInput.value.trim() || undefined
+            };
+
+            createBtn.disabled = true;
+            showCreateAlert(null, "");
+            setFooter("Creating link...");
+
+            try {
+                const res = await fetch(API_BASE, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload)
+                });
+
+                const data = await res.json();
+
+                if (!res.ok || !data.ok) {
+                    showCreateAlert("error", data.message || "Failed to create link.");
+                    setFooter("Create failed");
+                    return;
+                }
+
+                showCreateAlert("success", `Created short link ${data.link.shortUrl}`);
+                urlInput.value = "";
+                codeInput.value = "";
+                await fetchLinks(searchInput.value.trim());
+            } catch (err) {
+                console.error(err);
+                showCreateAlert("error", "Unexpected error. Please try again.");
+                setFooter("Create failed");
+            } finally {
+                createBtn.disabled = false;
+            }
+        }
+
+        async function handleTableClick(e) {
+            const btn = e.target.closest("button[data-action]");
+            if (!btn) return;
+
+            const action = btn.dataset.action;
+            const code = btn.dataset.code;
+
+            if (action === "copy") {
+                const link = linksCache.find((l) => l.code === code);
+                if (!link) return;
+                try {
+                    await navigator.clipboard.writeText(link.shortUrl);
+                    setFooter(`Copied ${link.shortUrl}`);
+                } catch (err) {
+                    console.error(err);
+                    setFooter("Copy failed");
+                }
+            }
+
+            if (action === "delete") {
+                if (!confirm(`Delete short link "${code}"? This cannot be undone.`)) {
+                    return;
+                }
+                setFooter("Deleting...");
+                btn.disabled = true;
+                try {
+                    const res = await fetch(`${API_BASE}/${encodeURIComponent(code)}`, {
+                        method: "DELETE"
+                    });
+                    const data = await res.json();
+                    if (!res.ok || !data.ok) {
+                        alert(data.message || "Failed to delete link.");
+                        setFooter("Delete failed");
+                    } else {
+                        await fetchLinks(searchInput.value.trim());
+                        setFooter("Deleted");
+                    }
+                } catch (err) {
+                    console.error(err);
+                    alert("Unexpected error. Please try again.");
+                    setFooter("Delete failed");
+                } finally {
+                    btn.disabled = false;
+                }
+            }
+        }
+
+        function handleSearchInput() {
+            const q = searchInput.value.trim();
+            fetchLinks(q);
+        }
+
+        function handleSortClick(e) {
+            const th = e.target.closest("th[data-sort]");
+            if (!th) return;
+            const field = th.dataset.sort;
+
+            if (currentSort.field === field) {
+                currentSort.direction = currentSort.direction === "asc" ? "desc" : "asc";
+            } else {
+                currentSort.field = field;
+                currentSort.direction = "desc";
+            }
+            renderTable();
+        }
+
+        // Event listeners
+        form.addEventListener("submit", handleCreate);
+        tbody.addEventListener("click", handleTableClick);
+        searchInput.addEventListener("input", () => {
+            if (searchTimeout) clearTimeout(searchTimeout);
+            searchTimeout = setTimeout(handleSearchInput, 300);
+        });
+        document.querySelector("thead").addEventListener("click", handleSortClick);
+
+        // Initial load
+        fetchLinks();
+    </script>
+</body>
+
+</html>
