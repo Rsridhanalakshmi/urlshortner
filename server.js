@@ -12,10 +12,14 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 // MongoDB Connection
-mongoose
-    .connect(process.env.MONGODB_URI)
-    .then(() => console.log("MongoDB Connected"))
-    .catch((err) => console.log("DB Error:", err));
+mongoose.connect(process.env.MONGODB_URI, {
+    useNewUrlParser: true,
+    useUnifiedTopology: true
+})
+.then(() => console.log("MongoDB connected successfully"))
+.catch(err => {
+    console.error("MongoDB connection error:", err.message);
+});
 
 // Health Check
 app.get("/healthz", (req, res) =>
